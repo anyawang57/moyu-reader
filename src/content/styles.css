@@ -1,0 +1,303 @@
+#novel-dock-bar {
+  position: fixed;
+  z-index: 2147483647;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  border-radius: 8px;
+  overflow: hidden;
+  transition: transform 0.2s ease, opacity 0.2s ease;
+}
+
+#novel-dock-bar[data-dock="right"] { right: 10px; top: 10px; bottom: 10px; width: 160px; }
+#novel-dock-bar[data-dock="left"] { left: 10px; top: 10px; bottom: 10px; width: 160px; }
+#novel-dock-bar[data-dock="top"] { top: 10px; left: 10px; right: 10px; height: 140px; }
+#novel-dock-bar[data-dock="bottom"] { bottom: 10px; left: 10px; right: 10px; height: 140px; }
+
+#novel-dock-bar[data-window-size="small"][data-dock="right"],
+#novel-dock-bar[data-window-size="small"][data-dock="left"] { width: 130px; }
+#novel-dock-bar[data-window-size="small"][data-dock="top"],
+#novel-dock-bar[data-window-size="small"][data-dock="bottom"] { height: 110px; }
+
+#novel-dock-bar[data-window-size="medium"][data-dock="right"],
+#novel-dock-bar[data-window-size="medium"][data-dock="left"] { width: 160px; }
+#novel-dock-bar[data-window-size="medium"][data-dock="top"],
+#novel-dock-bar[data-window-size="medium"][data-dock="bottom"] { height: 140px; }
+
+#novel-dock-bar[data-window-size="large"][data-dock="right"],
+#novel-dock-bar[data-window-size="large"][data-dock="left"] { width: 220px; }
+#novel-dock-bar[data-window-size="large"][data-dock="top"],
+#novel-dock-bar[data-window-size="large"][data-dock="bottom"] { height: 190px; }
+
+#novel-dock-bar.stealth-hidden[data-dock="right"] { transform: translateX(calc(100% + 20px)); opacity: 0; pointer-events: none; }
+#novel-dock-bar.stealth-hidden[data-dock="left"] { transform: translateX(calc(-100% - 20px)); opacity: 0; pointer-events: none; }
+#novel-dock-bar.stealth-hidden[data-dock="top"] { transform: translateY(calc(-100% - 20px)); opacity: 0; pointer-events: none; }
+#novel-dock-bar.stealth-hidden[data-dock="bottom"] { transform: translateY(calc(100% + 20px)); opacity: 0; pointer-events: none; }
+
+#novel-dock-trigger {
+  position: fixed;
+  z-index: 2147483646;
+  background: transparent;
+}
+#novel-dock-trigger[data-dock="right"] { right: 0; top: 0; bottom: 0; width: 2px; }
+#novel-dock-trigger[data-dock="left"] { left: 0; top: 0; bottom: 0; width: 2px; }
+#novel-dock-trigger[data-dock="top"] { top: 0; left: 0; right: 0; height: 2px; }
+#novel-dock-trigger[data-dock="bottom"] { bottom: 0; left: 0; right: 0; height: 2px; }
+
+.novel-dock-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  font-size: 13px;
+}
+
+.novel-dock-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.novel-dock-actions button {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  line-height: 1;
+}
+
+#novel-dock-min {
+  width: auto;
+  min-width: 34px;
+  padding: 0 6px;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.novel-dock-actions a {
+  text-decoration: none;
+  font-size: 12px;
+}
+
+.novel-dock-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  height: calc(100% - 40px);
+  padding: 6px 8px 8px;
+}
+
+.novel-dock-body.hidden {
+  display: none;
+}
+
+.novel-dock-memo {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  height: calc(100% - 40px);
+  padding: 8px;
+}
+
+.novel-dock-memo.hidden {
+  display: none;
+}
+
+.memo-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow: auto;
+}
+
+.memo-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.memo-no {
+  width: 18px;
+  text-align: right;
+  font-size: 11px;
+  opacity: 0.65;
+}
+
+.memo-line-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  border-bottom: 1px dashed rgba(127, 127, 127, 0.45);
+  background: transparent;
+  padding: 4px 2px;
+  font-size: 12px;
+  outline: none;
+}
+
+.memo-actions {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 4px;
+}
+
+.memo-add-btn,
+.memo-del-btn {
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 3px;
+  cursor: pointer;
+  line-height: 1;
+  font-size: 12px;
+  padding: 0;
+}
+
+.novel-dock-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.novel-dock-row select,
+.novel-search-row input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  border-radius: 4px;
+  padding: 6px 8px;
+}
+
+.novel-search-row button,
+#novel-dock-add-bookmark {
+  border: none;
+  border-radius: 4px;
+  padding: 6px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.novel-dock-page-wrap {
+  flex: 1;
+  min-height: 0;
+}
+
+.novel-dock-page {
+  height: 100%;
+  overflow: auto;
+  white-space: pre-wrap;
+  line-height: 1.58;
+  font-size: 16px;
+  border-radius: 6px;
+  padding: 8px;
+}
+
+#novel-dock-bar[data-text-size="small"] .novel-dock-page { font-size: 13px; }
+#novel-dock-bar[data-text-size="medium"] .novel-dock-page { font-size: 16px; }
+#novel-dock-bar[data-text-size="large"] .novel-dock-page { font-size: 19px; }
+
+.novel-pdf-frame {
+  width: 100%;
+  height: 100%;
+  border: none;
+  border-radius: 6px;
+}
+
+.novel-dock-bottom {
+  justify-content: space-between;
+}
+
+.novel-dock-bottom button {
+  border: none;
+  border-radius: 4px;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+
+#novel-dock-meta {
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+.bookmark-row {
+  align-items: flex-start;
+}
+
+.novel-dock-bookmarks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 52px;
+  overflow: auto;
+}
+
+.bookmark-item {
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 11px;
+  padding: 4px 6px;
+  max-width: 180px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.bookmark-empty {
+  font-size: 11px;
+  opacity: 0.7;
+}
+
+mark {
+  border-radius: 3px;
+  padding: 0 1px;
+}
+
+#novel-dock-bar[data-show-title-selector="off"] #novel-row-title,
+#novel-dock-bar[data-show-chapter-selector="off"] #novel-row-chapter,
+#novel-dock-bar[data-show-search="off"] #novel-row-search,
+#novel-dock-bar[data-show-bookmarks="off"] #novel-row-bookmark,
+#novel-dock-bar[data-show-pager="off"] #novel-row-pager {
+  display: none;
+}
+
+#novel-dock-bar[data-theme="light"] { background: rgba(255, 255, 255, 0.98); color: #222; }
+#novel-dock-bar[data-theme="light"] .novel-dock-header { background: rgba(0, 0, 0, 0.05); }
+#novel-dock-bar[data-theme="light"] .novel-dock-actions button { background: rgba(0, 0, 0, 0.08); color: #222; }
+#novel-dock-bar[data-theme="light"] .novel-dock-actions a { color: #1565c0; }
+#novel-dock-bar[data-theme="light"] .novel-dock-page { background: #ffffff; color: #222; }
+#novel-dock-bar[data-theme="light"] .novel-dock-memo { background: #ffffff; color: #222; }
+#novel-dock-bar[data-theme="light"] .memo-line-input { color: #222; }
+#novel-dock-bar[data-theme="light"] .memo-add-btn,
+#novel-dock-bar[data-theme="light"] .memo-del-btn { background: rgba(0, 0, 0, 0.08); color: #222; }
+#novel-dock-bar[data-theme="light"] .novel-dock-bottom button { background: rgba(0, 0, 0, 0.08); color: #222; }
+#novel-dock-bar[data-theme="light"] .novel-search-row input,
+#novel-dock-bar[data-theme="light"] .novel-dock-row select { background: rgba(0, 0, 0, 0.06); color: #222; }
+#novel-dock-bar[data-theme="light"] .novel-search-row button,
+#novel-dock-bar[data-theme="light"] #novel-dock-add-bookmark,
+#novel-dock-bar[data-theme="light"] .bookmark-item { background: rgba(0, 0, 0, 0.1); color: #222; }
+#novel-dock-bar[data-theme="light"] mark { background: #fff59d; color: #222; }
+
+#novel-dock-bar[data-theme="dark"] { background: rgba(25, 25, 25, 0.98); color: #e8e8e8; }
+#novel-dock-bar[data-theme="dark"] { color: #f5f7fa; }
+#novel-dock-bar[data-theme="dark"] .novel-dock-header { background: rgba(255, 255, 255, 0.12); }
+#novel-dock-bar[data-theme="dark"] .novel-dock-actions button { background: rgba(255, 255, 255, 0.2); color: #fff; }
+#novel-dock-bar[data-theme="dark"] .novel-dock-actions a { color: #90caf9; }
+#novel-dock-bar[data-theme="dark"] .novel-dock-page { background: #000000; color: #ffffff; }
+#novel-dock-bar[data-theme="dark"] .novel-dock-memo { background: #000000; color: #ffffff; }
+#novel-dock-bar[data-theme="dark"] .memo-add-btn,
+#novel-dock-bar[data-theme="dark"] .memo-del-btn { background: rgba(255, 255, 255, 0.16); color: #e8e8e8; }
+#novel-dock-bar[data-theme="dark"] .novel-dock-bottom button { background: rgba(255, 255, 255, 0.12); color: #e8e8e8; }
+#novel-dock-bar[data-theme="dark"] .novel-search-row input,
+#novel-dock-bar[data-theme="dark"] .novel-dock-row select { background: rgba(255, 255, 255, 0.12); color: #e8e8e8; }
+#novel-dock-bar[data-theme="dark"] .novel-search-row button,
+#novel-dock-bar[data-theme="dark"] #novel-dock-add-bookmark,
+#novel-dock-bar[data-theme="dark"] .bookmark-item { background: rgba(255, 255, 255, 0.16); color: #e8e8e8; }
+#novel-dock-bar[data-theme="dark"] mark { background: #5d4037; color: #fff; }
+#novel-dock-bar[data-theme="dark"] .memo-no { color: #d8e2ee; opacity: 0.9; }
+#novel-dock-bar[data-theme="dark"] .memo-line-input {
+  color: #ffffff;
+  border-bottom-color: rgba(255, 255, 255, 0.58);
+}
+#novel-dock-bar[data-theme="dark"] .memo-line-input::placeholder { color: #bfc9d6; }
+#novel-dock-bar[data-theme="dark"] #novel-dock-meta,
+#novel-dock-bar[data-theme="dark"] .bookmark-empty { color: #d5ddea; opacity: 1; }
