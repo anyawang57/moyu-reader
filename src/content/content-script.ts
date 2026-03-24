@@ -16,41 +16,71 @@ const BOOKMARKS_ID = 'novel-dock-bookmarks';
 
 let refreshFromStorageBound = false;
 let currentSettings: UserSettings | null = null;
-let autoTurning = false;
+let pageTurnCooldown = false;
+let suppressScrollSync = false;
+let scrollSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let hideTimer: ReturnType<typeof setTimeout> | null = null;
 let memoSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let suppressStorageSync = false;
 let pendingTextScrollAnchor: 'top' | 'bottom' | null = null;
+let pendingScrollCharOffset: number | null = null;
 let panelMode: 'reader' | 'memo' = 'memo';
 let manualMemoOverride = false;
+let lastSearchQuery = '';
+let searchMatchIndex = 0;
+// Lines-per-page / chars-per-line are the source of truth; caches invalidated when either changes.
+let currentCharsPerLine = 9;
+let currentLinesPerPage = 20;
+let pageSizeObserver: ResizeObserver | null = null;
 const pageCache = new Map<string, string[]>();
 const chapterCache = new Map<string, Array<{ title: string; pageIndex: number }>>();
 
+function getFontMetrics(settings: UserSettings): { fontSize: number; lineHeight: number } {
+  const fontSize = settings.textSize === 'small' ? 13 : settings.textSize === 'large' ? 19 : 16;
+  return { fontSize, lineHeight: fontSize * 1.6 };
+}
+
+// Split text into pages sized to the visible area.
+// Works line-by-line so explicit \n breaks (common in Chinese novel TXT files)
+// are counted correctly — each \n forces a visual line break in pre-wrap rendering.
 function splitIntoPages(text: string): string[] {
   const normalized = text.replace(/\r\n/g, '\n').trim();
   if (!normalized) return [];
-  const paragraphs = normalized.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+
+  const cpl = Math.max(1, currentCharsPerLine);
+  const lpp = Math.max(1, currentLinesPerPage);
+
+  const lines = normalized.split('\n');
   const pages: string[] = [];
-  let buffer = '';
-  const pageSize = 1200;
-  paragraphs.forEach((p) => {
-    const next = buffer ? `${buffer}\n\n${p}` : p;
-    if (next.length <= pageSize) {
-      buffer = next;
-      return;
+  let buf: string[] = [];
+  let usedLines = 0;
+
+  for (const line of lines) {
+    const visualCost = line.length === 0 ? 1 : Math.max(1, Math.ceil(line.length / cpl));
+
+    if (usedLines + visualCost > lpp && buf.length > 0) {
+      pages.push(buf.join('\n'));
+      buf = [];
+      usedLines = 0;
     }
-    if (buffer) pages.push(buffer);
-    if (p.length <= pageSize) {
-      buffer = p;
-      return;
+
+    if (visualCost <= lpp) {
+      buf.push(line);
+      usedLines += visualCost;
+    } else {
+      const chunkChars = cpl * lpp;
+      for (let i = 0; i < line.length; i += chunkChars) {
+        const chunk = line.slice(i, i + chunkChars);
+        if (i + chunkChars < line.length) {
+          pages.push(chunk);
+        } else {
+          buf = [chunk];
+          usedLines = Math.max(1, Math.ceil(chunk.length / cpl));
+        }
+      }
     }
-    for (let i = 0; i < p.length; i += pageSize) {
-      const chunk = p.slice(i, i + pageSize);
-      if (chunk.length === pageSize) pages.push(chunk);
-      else buffer = chunk;
-    }
-  });
-  if (buffer) pages.push(buffer);
+  }
+  if (buf.length > 0) pages.push(buf.join('\n'));
   return pages;
 }
 
@@ -76,6 +106,91 @@ function getNovelPages(novel: Novel): string[] {
   const pages = splitIntoPages(novel.content);
   pageCache.set(novel.id, pages);
   return pages;
+}
+
+function pageIndexToCharOffset(pages: string[], pageIndex: number): number {
+  let offset = 0;
+  const idx = Math.min(pageIndex, pages.length - 1);
+  for (let i = 0; i < idx; i++) offset += pages[i].length + 1;
+  return offset;
+}
+
+function charOffsetToPageIndex(pages: string[], charOffset: number): number {
+  let pos = 0;
+  for (let i = 0; i < pages.length; i++) {
+    if (charOffset <= pos + pages[i].length) return i;
+    pos += pages[i].length + 1;
+  }
+  return Math.max(0, pages.length - 1);
+}
+
+function getFirstVisibleCharOffset(
+  pageEl: HTMLElement, pages: string[], settings: UserSettings
+): number {
+  if (settings.pageMode !== 'scroll') {
+    return pageIndexToCharOffset(pages, settings.readerState.pageIndex);
+  }
+  const blocks = Array.from(pageEl.querySelectorAll<HTMLElement>('.page-block'));
+  const viewTop = pageEl.scrollTop;
+  const { lineHeight } = getFontMetrics(settings);
+  const cpl = Math.max(1, currentCharsPerLine);
+
+  for (const block of blocks) {
+    const blockBottom = block.offsetTop + block.offsetHeight;
+    if (blockBottom <= viewTop) continue;
+    const pidx = parseInt(block.dataset.pidx ?? '', 10);
+    if (isNaN(pidx) || pidx >= pages.length) continue;
+
+    const pageStart = pageIndexToCharOffset(pages, pidx);
+    const scrollInto = Math.max(0, viewTop - block.offsetTop);
+    if (scrollInto <= 0) return pageStart;
+
+    const visualLinesScrolled = Math.floor(scrollInto / lineHeight);
+    const textLines = pages[pidx].split('\n');
+    let vl = 0;
+    let cp = 0;
+    for (const tl of textLines) {
+      const cost = tl.length === 0 ? 1 : Math.max(1, Math.ceil(tl.length / cpl));
+      if (vl + cost > visualLinesScrolled) {
+        cp += Math.min((visualLinesScrolled - vl) * cpl, tl.length);
+        break;
+      }
+      vl += cost;
+      cp += tl.length + 1;
+    }
+    return pageStart + Math.min(cp, pages[pidx].length);
+  }
+  return pageIndexToCharOffset(pages, settings.readerState.pageIndex);
+}
+
+function scrollToCharOffset(
+  pageEl: HTMLElement, pages: string[], charOffset: number, settings: UserSettings
+): void {
+  const pageIdx = charOffsetToPageIndex(pages, charOffset);
+  const block = pageEl.querySelector(`.page-block[data-pidx="${pageIdx}"]`) as HTMLElement | null;
+  if (!block) return;
+
+  const pageStart = pageIndexToCharOffset(pages, pageIdx);
+  const charsInto = charOffset - pageStart;
+  if (charsInto <= 0) {
+    pageEl.scrollTop = block.offsetTop;
+    return;
+  }
+
+  const { lineHeight } = getFontMetrics(settings);
+  const cpl = Math.max(1, currentCharsPerLine);
+  const textLines = pages[pageIdx].split('\n');
+  let vl = 0;
+  let cp = 0;
+  for (const tl of textLines) {
+    if (cp + tl.length >= charsInto) {
+      vl += Math.floor((charsInto - cp) / cpl);
+      break;
+    }
+    vl += tl.length === 0 ? 1 : Math.max(1, Math.ceil(tl.length / cpl));
+    cp += tl.length + 1;
+  }
+  pageEl.scrollTop = block.offsetTop + vl * lineHeight;
 }
 
 function getNovelChapters(novel: Novel): Array<{ title: string; pageIndex: number }> {
@@ -186,22 +301,8 @@ function ensureBar(): void {
     chrome.runtime.sendMessage({ type: 'openOptions' });
   });
 
-  prevBtn.addEventListener('click', async () => {
-    if (!currentSettings?.readerState.novelId) return;
-    const pageIndex = Math.max(0, currentSettings.readerState.pageIndex - 1);
-    pendingTextScrollAnchor = 'bottom';
-    await updateReaderState(currentSettings.readerState.novelId, pageIndex, currentSettings.readerState.searchQuery);
-  });
-
-  nextBtn.addEventListener('click', async () => {
-    if (!currentSettings?.readerState.novelId) return;
-    const novel = currentSettings.novels.find((n) => n.id === currentSettings.readerState.novelId);
-    if (!novel) return;
-    const pages = getNovelPages(novel);
-    const pageIndex = Math.min(Math.max(0, pages.length - 1), currentSettings.readerState.pageIndex + 1);
-    pendingTextScrollAnchor = 'top';
-    await updateReaderState(currentSettings.readerState.novelId, pageIndex, currentSettings.readerState.searchQuery);
-  });
+  prevBtn.addEventListener('click', () => { turnPageLocal(-1); });
+  nextBtn.addEventListener('click', () => { turnPageLocal(1); });
 
   select.addEventListener('change', async () => {
     const novelId = select.value || null;
@@ -221,7 +322,16 @@ function ensureBar(): void {
   searchBtn.addEventListener('click', async () => {
     if (!currentSettings?.readerState.novelId) return;
     const query = searchInput.value.trim();
-    const pageIndex = findFirstMatchPage(currentSettings, query);
+    if (!query) return;
+    const matches = findAllMatchPages(currentSettings, query);
+    if (matches.length === 0) return;
+    if (query !== lastSearchQuery) {
+      lastSearchQuery = query;
+      searchMatchIndex = 0;
+    } else {
+      searchMatchIndex = (searchMatchIndex + 1) % matches.length;
+    }
+    const pageIndex = matches[searchMatchIndex];
     pendingTextScrollAnchor = 'top';
     await updateReaderState(currentSettings.readerState.novelId, pageIndex, query);
   });
@@ -240,14 +350,85 @@ function ensureBar(): void {
       return;
     }
     const note = prompt('书签备注（可选）') ?? '';
+    const novel = currentSettings.novels.find((n) => n.id === currentSettings!.readerState.novelId);
+    const pages = novel ? getNovelPages(novel) : [];
+    const pageEl_ = document.getElementById(PAGE_ID) as HTMLElement | null;
+    const charOffset = (pages.length && pageEl_)
+      ? getFirstVisibleCharOffset(pageEl_, pages, currentSettings)
+      : undefined;
     const bookmark: Bookmark = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       novelId: currentSettings.readerState.novelId,
       pageIndex: currentSettings.readerState.pageIndex,
+      charOffset,
       note: note.trim(),
       createdAt: Date.now()
     };
     await saveSettings({ bookmarks: [bookmark, ...currentSettings.bookmarks] });
+  });
+
+  pageEl.addEventListener('scroll', () => {
+    if (suppressScrollSync) return;
+    if (!currentSettings || currentSettings.pageMode !== 'scroll') return;
+    if (!currentSettings.readerState.novelId) return;
+
+    const novel = currentSettings.novels.find((n) => n.id === currentSettings!.readerState.novelId);
+    if (!novel || novel.format !== 'text') return;
+
+    const blocks = Array.from(pageEl.querySelectorAll<HTMLElement>('.page-block'));
+    if (!blocks.length) return;
+
+    const viewMid = pageEl.scrollTop + pageEl.clientHeight / 2;
+    let visibleIdx = currentSettings.readerState.pageIndex;
+    let visibleBlock: HTMLElement | null = null;
+
+    for (const block of blocks) {
+      const top = block.offsetTop;
+      if (viewMid >= top && viewMid < top + block.offsetHeight) {
+        visibleIdx = parseInt(block.dataset.pidx ?? '', 10);
+        visibleBlock = block;
+        break;
+      }
+    }
+
+    if (isNaN(visibleIdx) || visibleIdx === currentSettings.readerState.pageIndex) return;
+
+    const pages = getNovelPages(novel);
+
+    currentSettings.readerState.pageIndex = visibleIdx;
+    currentSettings.readingProgress[novel.id] = visibleIdx;
+
+    const metaEl = document.getElementById(META_ID);
+    if (metaEl) metaEl.textContent = `${visibleIdx + 1} / ${pages.length}`;
+
+    const chapSel = document.getElementById(CHAPTER_ID) as HTMLSelectElement | null;
+    if (chapSel) {
+      const cur = getNovelChapters(novel).filter((c) => c.pageIndex <= visibleIdx).slice(-1)[0];
+      chapSel.value = String(cur?.pageIndex ?? 0);
+    }
+
+    const firstIdx = parseInt(blocks[0].dataset.pidx ?? '', 10);
+    const lastIdx = parseInt(blocks[blocks.length - 1].dataset.pidx ?? '', 10);
+    const needRefill = (visibleIdx - firstIdx <= 1 && firstIdx > 0) ||
+                       (lastIdx - visibleIdx <= 1 && lastIdx < pages.length - 1);
+
+    if (needRefill) {
+      const scrollOffset = visibleBlock ? pageEl.scrollTop - visibleBlock.offsetTop : 0;
+      suppressScrollSync = true;
+      renderScrollBuffer(pageEl, currentSettings, visibleIdx);
+      const newBlock = pageEl.querySelector(`.page-block[data-pidx="${visibleIdx}"]`) as HTMLElement | null;
+      if (newBlock) pageEl.scrollTop = newBlock.offsetTop + scrollOffset;
+      requestAnimationFrame(() => { suppressScrollSync = false; });
+    }
+
+    if (scrollSaveTimer) clearTimeout(scrollSaveTimer);
+    scrollSaveTimer = setTimeout(() => {
+      suppressStorageSync = true;
+      saveSettings({
+        readingProgress: { ...currentSettings!.readingProgress, [novel.id]: visibleIdx },
+        readerState: { novelId: novel.id, pageIndex: visibleIdx, searchQuery: currentSettings!.readerState.searchQuery }
+      }).finally(() => setTimeout(() => { suppressStorageSync = false; }, 120));
+    }, 300);
   });
 
   memoEl.addEventListener('input', (e) => {
@@ -356,46 +537,24 @@ function ensureBar(): void {
         target.closest('.novel-dock-page, .memo-lines, .novel-dock-bookmarks') ||
         (document.getElementById(PAGE_ID) as HTMLElement | null);
       if (!scrollHost) return;
-      const delta = e.deltaY;
-      if (Math.abs(delta) < 0.5) return;
+      if (Math.abs(e.deltaY) < 0.5) return;
 
-      if (scrollHost.classList.contains('novel-dock-page') && currentSettings?.readerState.novelId && !autoTurning) {
-        const novel = currentSettings.novels.find((n) => n.id === currentSettings?.readerState.novelId);
-        if (novel && novel.format === 'text') {
-          const atBottom = scrollHost.scrollTop >= scrollHost.scrollHeight - scrollHost.clientHeight - 4;
-          const atTop = scrollHost.scrollTop <= 2;
-          const pages = getNovelPages(novel);
-          if (delta > 0 && atBottom && currentSettings.readerState.pageIndex < pages.length - 1) {
-            autoTurning = true;
-            const next = currentSettings.readerState.pageIndex + 1;
-            pendingTextScrollAnchor = 'top';
-            updateReaderState(currentSettings.readerState.novelId, next, currentSettings.readerState.searchQuery).finally(() => {
-              setTimeout(() => {
-                autoTurning = false;
-              }, 180);
-            });
-            e.preventDefault();
-            e.stopPropagation();
-            return;
-          }
-          if (delta < 0 && atTop && currentSettings.readerState.pageIndex > 0) {
-            autoTurning = true;
-            const prev = currentSettings.readerState.pageIndex - 1;
-            pendingTextScrollAnchor = 'bottom';
-            updateReaderState(currentSettings.readerState.novelId, prev, currentSettings.readerState.searchQuery).finally(() => {
-              setTimeout(() => {
-                autoTurning = false;
-              }, 180);
-            });
-            e.preventDefault();
-            e.stopPropagation();
-            return;
-          }
-        }
+      if (
+        scrollHost.classList.contains('novel-dock-page') &&
+        currentSettings?.readerState.novelId &&
+        currentSettings.pageMode === 'scroll'
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        const sh = scrollHost as HTMLElement;
+        let dy = e.deltaY;
+        if (e.deltaMode === 1) dy *= parseFloat(getComputedStyle(sh).lineHeight) || 26;
+        else if (e.deltaMode === 2) dy *= sh.clientHeight;
+        sh.scrollTop += dy;
+        return;
       }
 
-      scrollHost.scrollTop += delta;
-      e.preventDefault();
+      // memo-lines / bookmarks / pdf — native scroll, just stop background leak
       e.stopPropagation();
     },
     { passive: false }
@@ -510,6 +669,35 @@ async function updateReaderState(novelId: string, pageIndex: number, searchQuery
   });
 }
 
+function turnPageLocal(direction: 1 | -1): boolean {
+  if (!currentSettings?.readerState.novelId || pageTurnCooldown) return false;
+  const novel = currentSettings.novels.find((n) => n.id === currentSettings!.readerState.novelId);
+  if (!novel || novel.format !== 'text') return false;
+  const pages = getNovelPages(novel);
+  const newIndex = currentSettings.readerState.pageIndex + direction;
+  if (newIndex < 0 || newIndex >= pages.length) return false;
+
+  currentSettings.readerState.pageIndex = newIndex;
+  currentSettings.readingProgress[novel.id] = newIndex;
+  pendingTextScrollAnchor = direction > 0 ? 'top' : 'bottom';
+  renderReader(currentSettings);
+
+  pageTurnCooldown = true;
+  setTimeout(() => { pageTurnCooldown = false; }, 200);
+
+  suppressStorageSync = true;
+  const novelId = novel.id;
+  const searchQuery = currentSettings.readerState.searchQuery;
+  const baseProgress = { ...currentSettings.readingProgress };
+  saveSettings({
+    readingProgress: { ...baseProgress, [novelId]: newIndex },
+    readerState: { novelId, pageIndex: newIndex, searchQuery }
+  }).finally(() => {
+    setTimeout(() => { suppressStorageSync = false; }, 120);
+  });
+  return true;
+}
+
 function applyLayout(settings: UserSettings): void {
   const root = document.getElementById(BAR_ID);
   const trigger = document.getElementById(TRIGGER_ID);
@@ -522,7 +710,7 @@ function applyLayout(settings: UserSettings): void {
   root.setAttribute('data-show-chapter-selector', settings.showChapterSelector ? 'on' : 'off');
   root.setAttribute('data-show-search', settings.showSearchBar ? 'on' : 'off');
   root.setAttribute('data-show-bookmarks', settings.showBookmarks ? 'on' : 'off');
-  root.setAttribute('data-show-pager', settings.showPagerButtons ? 'on' : 'off');
+  root.setAttribute('data-show-pager', settings.pageMode === 'buttons' ? 'on' : 'off');
   root.setAttribute('data-window-size', settings.windowSize);
   root.setAttribute('data-text-size', settings.textSize);
   const titleEl = document.getElementById(TITLE_ID);
@@ -568,15 +756,16 @@ function renderMemo(settings: UserSettings): void {
   });
 }
 
-function findFirstMatchPage(settings: UserSettings, query: string): number {
-  if (!query) return settings.readerState.pageIndex;
+function findAllMatchPages(settings: UserSettings, query: string): number[] {
+  if (!query) return [];
   const novel = settings.novels.find((n) => n.id === settings.readerState.novelId);
-  if (!novel) return 0;
-  if (novel.format !== 'text') return 0;
+  if (!novel || novel.format !== 'text') return [];
   const q = query.toLowerCase();
   const pages = getNovelPages(novel);
-  const idx = pages.findIndex((p) => p.toLowerCase().includes(q));
-  return idx >= 0 ? idx : settings.readerState.pageIndex;
+  return pages.reduce<number[]>((acc, page, idx) => {
+    if (page.toLowerCase().includes(q)) acc.push(idx);
+    return acc;
+  }, []);
 }
 
 function renderBookmarks(settings: UserSettings, novel: Novel): void {
@@ -590,14 +779,38 @@ function renderBookmarks(settings: UserSettings, novel: Novel): void {
     return;
   }
   box.innerHTML = '';
+  const pages = getNovelPages(novel);
+
+  const needsMigration = pages.length > 0 && items.some((b) => b.charOffset == null);
+  if (needsMigration) {
+    let changed = false;
+    for (const bm of settings.bookmarks) {
+      if (bm.charOffset == null && bm.novelId === novel.id) {
+        bm.charOffset = pageIndexToCharOffset(pages, bm.pageIndex);
+        changed = true;
+      }
+    }
+    if (changed) {
+      suppressStorageSync = true;
+      saveSettings({ bookmarks: settings.bookmarks }).finally(() =>
+        setTimeout(() => { suppressStorageSync = false; }, 120)
+      );
+    }
+  }
+
   items.forEach((bm) => {
+    const resolvedIdx = (bm.charOffset != null && pages.length)
+      ? charOffsetToPageIndex(pages, bm.charOffset)
+      : bm.pageIndex;
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'bookmark-item';
-    btn.textContent = bm.note ? `${bm.note} (P${bm.pageIndex + 1})` : `第 ${bm.pageIndex + 1} 页`;
+    btn.textContent = bm.note ? `${bm.note} (P${resolvedIdx + 1})` : `第 ${resolvedIdx + 1} 页`;
     btn.title = '点击跳转，右键删除';
     btn.addEventListener('click', async () => {
-      await updateReaderState(novel.id, bm.pageIndex, settings.readerState.searchQuery);
+      pendingTextScrollAnchor = 'top';
+      pendingScrollCharOffset = bm.charOffset ?? null;
+      await updateReaderState(novel.id, resolvedIdx, settings.readerState.searchQuery);
     });
     btn.addEventListener('contextmenu', async (e) => {
       e.preventDefault();
@@ -612,6 +825,24 @@ function escapeHtml(text: string): string {
   const div = document.createElement('div');
   div.textContent = text;
   return div.innerHTML;
+}
+
+const SCROLL_BUFFER = 5;
+
+function renderScrollBuffer(pageEl: HTMLElement, settings: UserSettings, centerIdx: number): void {
+  const novel = settings.novels.find((n) => n.id === settings.readerState.novelId);
+  if (!novel || novel.format !== 'text') return;
+  const pages = getNovelPages(novel);
+  const query = settings.readerState.searchQuery;
+  const startIdx = Math.max(0, centerIdx - SCROLL_BUFFER);
+  const endIdx = Math.min(pages.length - 1, centerIdx + SCROLL_BUFFER);
+
+  let html = '';
+  for (let i = startIdx; i <= endIdx; i++) {
+    const cls = i === centerIdx ? ' page-block-active' : '';
+    html += `<div class="page-block${cls}" data-pidx="${i}">${renderPageContent(novel, i, query)}</div>`;
+  }
+  pageEl.innerHTML = html;
 }
 
 function renderPageContent(novel: Novel, pageIndex: number, query: string): string {
@@ -676,6 +907,26 @@ function renderReader(settings: UserSettings): void {
       });
     }
     metaEl.textContent = 'PDF 原文模式';
+  } else if (settings.pageMode === 'scroll') {
+    renderScrollBuffer(pageEl, settings, pageIndex);
+    metaEl.textContent = `${pageIndex + 1} / ${pages.length}`;
+
+    suppressScrollSync = true;
+    if (pendingScrollCharOffset != null) {
+      scrollToCharOffset(pageEl, pages, pendingScrollCharOffset, settings);
+    } else {
+      const activeBlock = pageEl.querySelector('.page-block-active') as HTMLElement | null;
+      if (activeBlock) {
+        if (pendingTextScrollAnchor === 'bottom') {
+          pageEl.scrollTop = activeBlock.offsetTop + activeBlock.offsetHeight - pageEl.clientHeight;
+        } else {
+          pageEl.scrollTop = activeBlock.offsetTop;
+        }
+      }
+    }
+    requestAnimationFrame(() => { suppressScrollSync = false; });
+    pendingScrollCharOffset = null;
+    pendingTextScrollAnchor = null;
   } else {
     pageEl.innerHTML = renderPageContent(selectedNovel, pageIndex, settings.readerState.searchQuery);
     metaEl.textContent = `${pageIndex + 1} / ${pages.length}`;
@@ -688,18 +939,77 @@ function renderReader(settings: UserSettings): void {
   }
 
   chapterSelect.innerHTML = '';
-  getNovelChapters(selectedNovel).forEach((c) => {
+  const chapters = getNovelChapters(selectedNovel);
+  chapters.forEach((c) => {
     const opt = document.createElement('option');
     opt.value = String(c.pageIndex);
     opt.textContent = c.title;
     chapterSelect.appendChild(opt);
   });
-  const currentChapter = getNovelChapters(selectedNovel)
+  const currentChapter = chapters
     .filter((c) => c.pageIndex <= pageIndex)
     .slice(-1)[0];
   chapterSelect.value = String(currentChapter?.pageIndex ?? 0);
 
   renderBookmarks(settings, selectedNovel);
+}
+
+function updatePageSize(settings: UserSettings): boolean {
+  const pageEl = document.getElementById(PAGE_ID) as HTMLElement | null;
+  if (!pageEl) return false;
+  const h = pageEl.clientHeight;
+  const w = pageEl.clientWidth;
+  if (!h || !w) return false;
+
+  const pad = 8; // CSS padding: 8px — subtract from both sides
+  const textH = h - pad * 2;
+  const textW = w - pad * 2;
+  if (textH <= 0 || textW <= 0) return false;
+
+  const { fontSize, lineHeight } = getFontMetrics(settings);
+  const newCpl = Math.max(1, Math.floor(textW / fontSize));
+  const newLpp = Math.max(1, Math.floor(textH / lineHeight));
+
+  if (newCpl !== currentCharsPerLine || newLpp !== currentLinesPerPage) {
+    const offsets = new Map<string, number>();
+    for (const novel of settings.novels) {
+      if (novel.format !== 'text') continue;
+      const oldPages = pageCache.get(novel.id);
+      if (!oldPages) continue;
+      const idx = settings.readingProgress[novel.id] ?? 0;
+      offsets.set(novel.id, pageIndexToCharOffset(oldPages, idx));
+    }
+
+    currentCharsPerLine = newCpl;
+    currentLinesPerPage = newLpp;
+    pageCache.clear();
+    chapterCache.clear();
+
+    for (const [novelId, charOff] of offsets) {
+      const novel = settings.novels.find((n) => n.id === novelId);
+      if (!novel) continue;
+      const newPages = getNovelPages(novel);
+      const newIdx = charOffsetToPageIndex(newPages, charOff);
+      settings.readingProgress[novelId] = newIdx;
+      if (settings.readerState.novelId === novelId) {
+        settings.readerState.pageIndex = newIdx;
+      }
+    }
+
+    return true;
+  }
+  return false;
+}
+
+function attachPageSizeObserver(settings: UserSettings): void {
+  const pageEl = document.getElementById(PAGE_ID) as HTMLElement | null;
+  if (!pageEl || !window.ResizeObserver) return;
+  if (pageSizeObserver) pageSizeObserver.disconnect();
+  pageSizeObserver = new ResizeObserver(() => {
+    const s = currentSettings ?? settings;
+    if (updatePageSize(s)) renderReader(s);
+  });
+  pageSizeObserver.observe(pageEl);
 }
 
 async function syncFromStorage(): Promise<void> {
@@ -708,12 +1018,19 @@ async function syncFromStorage(): Promise<void> {
   currentSettings = settings;
   clearNovelCaches(settings.novels);
   applyLayout(settings);
+  // Measure page area now (forces synchronous reflow after applyLayout sets data attributes)
+  updatePageSize(settings);
   renderReader(settings);
   const activeEl = document.activeElement as HTMLElement | null;
   const editingMemo = !!activeEl && activeEl.classList.contains('memo-line-input');
   if (!editingMemo) {
     renderMemo(settings);
   }
+  // RAF fallback: re-measure after first paint in case initial clientHeight was 0 or stale
+  requestAnimationFrame(() => {
+    if (updatePageSize(settings)) renderReader(settings);
+  });
+  attachPageSizeObserver(settings);
 }
 
 async function init(): Promise<void> {

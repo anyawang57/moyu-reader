@@ -13,7 +13,7 @@ const showTitleSwitch = document.getElementById('show-title-switch') as HTMLInpu
 const showChapterSwitch = document.getElementById('show-chapter-switch') as HTMLInputElement;
 const showSearchSwitch = document.getElementById('show-search-switch') as HTMLInputElement;
 const showBookmarkSwitch = document.getElementById('show-bookmark-switch') as HTMLInputElement;
-const showPagerSwitch = document.getElementById('show-pager-switch') as HTMLInputElement;
+const pageModeRadios = document.querySelectorAll<HTMLInputElement>('input[name="page-mode"]');
 const dockRadios = document.querySelectorAll<HTMLInputElement>('input[name="dock"]');
 const windowSizeSelect = document.getElementById('window-size') as HTMLSelectElement;
 const textSizeSelect = document.getElementById('text-size') as HTMLSelectElement;
@@ -34,34 +34,10 @@ function showToast(text: string): void {
   }, 1800);
 }
 
-function splitIntoPages(text: string): string[] {
-  const normalized = text.replace(/\r\n/g, '\n').trim();
-  if (!normalized) return [];
-  const paragraphs = normalized.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
-  const pages: string[] = [];
-  let buffer = '';
-  const pageSize = 1200;
-
-  paragraphs.forEach((p) => {
-    const next = buffer ? `${buffer}\n\n${p}` : p;
-    if (next.length <= pageSize) {
-      buffer = next;
-      return;
-    }
-    if (buffer) pages.push(buffer);
-    if (p.length <= pageSize) {
-      buffer = p;
-      return;
-    }
-    for (let i = 0; i < p.length; i += pageSize) {
-      const chunk = p.slice(i, i + pageSize);
-      if (chunk.length === pageSize) pages.push(chunk);
-      else buffer = chunk;
-    }
-  });
-
-  if (buffer) pages.push(buffer);
-  return pages;
+function formatCharCount(text: string): string {
+  const len = text.replace(/\s/g, '').length;
+  if (len >= 10000) return `${(len / 10000).toFixed(1)}万字`;
+  return `${len}字`;
 }
 
 function estimateChapterCount(text: string): number {
@@ -85,8 +61,7 @@ function renderNovels(): void {
     if (novel.format === 'pdf') {
       meta.innerHTML = `<span>PDF原文</span><span>${new Date(novel.uploadedAt).toLocaleString()}</span>`;
     } else {
-      const pages = splitIntoPages(novel.content);
-      meta.innerHTML = `<span>${pages.length} 页</span><span>${estimateChapterCount(novel.content)} 章</span><span>${new Date(novel.uploadedAt).toLocaleString()}</span>`;
+      meta.innerHTML = `<span>${formatCharCount(novel.content)}</span><span>${estimateChapterCount(novel.content)} 章</span><span>${new Date(novel.uploadedAt).toLocaleString()}</span>`;
     }
     left.appendChild(meta);
 
@@ -174,7 +149,7 @@ uploadBtn.addEventListener('click', async () => {
     showToast(isPdf ? 'PDF 读取失败，请尝试换一个文件' : 'TXT 读取失败');
     return;
   }
-  if (format === 'text' && splitIntoPages(text).length === 0) {
+  if (format === 'text' && text.replace(/\s/g, '').length === 0) {
     showToast('文件内容为空或无法解析');
     return;
   }
@@ -240,7 +215,7 @@ saveBtn.addEventListener('click', async () => {
     showChapterSelector: showChapterSwitch.checked,
     showSearchBar: showSearchSwitch.checked,
     showBookmarks: showBookmarkSwitch.checked,
-    showPagerButtons: showPagerSwitch.checked,
+    pageMode: (Array.from(pageModeRadios).find((r) => r.checked)?.value ?? 'scroll') as 'scroll' | 'buttons',
     dockPosition,
     theme,
     windowSize,
@@ -264,7 +239,7 @@ async function load(): Promise<void> {
   showChapterSwitch.checked = settings.showChapterSelector;
   showSearchSwitch.checked = settings.showSearchBar;
   showBookmarkSwitch.checked = settings.showBookmarks;
-  showPagerSwitch.checked = settings.showPagerButtons;
+  pageModeRadios.forEach((r) => { r.checked = r.value === (settings.pageMode ?? 'scroll'); });
   selectedNovelId = settings.readerState.novelId;
   windowSizeSelect.value = settings.windowSize;
   textSizeSelect.value = settings.textSize;

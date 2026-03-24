@@ -1,4 +1,5 @@
 node_modules/
+dist/
 *.map
 moyu-reader.zip
 demo-novel.txt

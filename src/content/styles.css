@@ -1,3 +1,10 @@
+#novel-dock-bar,
+#novel-dock-bar *,
+#novel-dock-bar *::before,
+#novel-dock-bar *::after {
+  box-sizing: border-box;
+}
+
 #novel-dock-bar {
   position: fixed;
   z-index: 2147483647;
@@ -85,6 +92,7 @@
   gap: 5px;
   height: calc(100% - 40px);
   padding: 6px 8px 8px;
+  overflow: hidden;
 }
 
 .novel-dock-body.hidden {
@@ -182,13 +190,19 @@
 }
 
 .novel-dock-page {
+  position: relative;
   height: 100%;
   overflow: auto;
+  overscroll-behavior: contain;
   white-space: pre-wrap;
-  line-height: 1.58;
+  line-height: 1.6;
   font-size: 16px;
   border-radius: 6px;
   padding: 8px;
+}
+
+.page-block {
+  padding-bottom: 0.6em;
 }
 
 #novel-dock-bar[data-text-size="small"] .novel-dock-page { font-size: 13px; }

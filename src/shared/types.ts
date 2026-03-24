@@ -10,15 +10,11 @@ export interface Novel {
   uploadedAt: number;
 }
 
-export interface Chapter {
-  title: string;
-  pageIndex: number;
-}
-
 export interface Bookmark {
   id: string;
   novelId: string;
   pageIndex: number;
+  charOffset?: number;
   note: string;
   createdAt: number;
 }
@@ -41,7 +37,7 @@ export interface UserSettings {
   showChapterSelector: boolean;
   showSearchBar: boolean;
   showBookmarks: boolean;
-  showPagerButtons: boolean;
+  pageMode: 'scroll' | 'buttons';
   camouflageHeader: boolean;
   novels: Novel[];
   bookmarks: Bookmark[];
@@ -62,7 +58,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   showChapterSelector: false,
   showSearchBar: false,
   showBookmarks: false,
-  showPagerButtons: false,
+  pageMode: 'scroll',
   camouflageHeader: true,
   novels: [],
   bookmarks: [],

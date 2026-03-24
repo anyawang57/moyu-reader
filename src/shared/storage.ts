@@ -21,6 +21,7 @@ function normalizeBookmarks(
       id: String(bm.id ?? `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`),
       novelId,
       pageIndex: typeof bm.pageIndex === 'number' && bm.pageIndex >= 0 ? bm.pageIndex : 0,
+      charOffset: typeof bm.charOffset === 'number' && bm.charOffset >= 0 ? bm.charOffset : undefined,
       note: typeof bm.note === 'string' ? bm.note : '',
       createdAt: typeof bm.createdAt === 'number' ? bm.createdAt : Date.now()
     });
@@ -88,10 +89,12 @@ export async function getSettings(): Promise<UserSettings> {
           typeof raw.showSearchBar === 'boolean' ? raw.showSearchBar : DEFAULT_SETTINGS.showSearchBar,
         showBookmarks:
           typeof raw.showBookmarks === 'boolean' ? raw.showBookmarks : DEFAULT_SETTINGS.showBookmarks,
-        showPagerButtons:
-          typeof raw.showPagerButtons === 'boolean'
-            ? raw.showPagerButtons
-            : DEFAULT_SETTINGS.showPagerButtons,
+        pageMode:
+          raw.pageMode === 'buttons' ? 'buttons'
+          : raw.pageMode === 'scroll' ? 'scroll'
+          // backward-compat: old showPagerButtons:true → 'buttons'
+          : raw.showPagerButtons === true ? 'buttons'
+          : DEFAULT_SETTINGS.pageMode,
         camouflageHeader:
           typeof raw.camouflageHeader === 'boolean'
             ? raw.camouflageHeader
